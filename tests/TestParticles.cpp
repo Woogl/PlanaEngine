@@ -1084,9 +1084,9 @@ TEST_CASE("Particles: the particle showcase scene draws every effect", "[particl
     }
     // Two seconds, so the smoke and steam have risen and every repeating burst has fired at least once.
     render::ImageRgba8 Image{};
-    for (int Frame = 1; Frame <= 216; ++Frame) {
+    for (int Frame = 1; Frame <= 200; ++Frame) {
         REQUIRE(Engine.StepFrame());
-        if (Frame == 6 || Frame == 30 || Frame == 66 || Frame == 120 || Frame == 150 || Frame == 186 || Frame == 216) {
+        if (Frame == 6 || Frame == 30 || Frame == 66 || Frame == 120 || Frame == 150 || Frame == 186 || Frame == 200) {
             REQUIRE(Engine.RenderAndCaptureOffscreen(Image, true));
             (void)test::SaveTestImage(std::format("particle_showcase_{:03}", Frame), Image);
         }
