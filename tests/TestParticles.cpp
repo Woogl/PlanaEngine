@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "TestConsoleSilence.h"
 #include "TestGpu.h"
 #include "plana/agent/AgentDispatcher.h"
 #include "plana/core/Log.h"
@@ -261,7 +262,7 @@ TEST_CASE("Particles: a sprite takes a texture, a flipbook, rotation and a veloc
         }),
         nlohmann::json::array(),
         {{"type", "Sprite"},
-         {"texture", "particles/textures/smoke_puff_4x4"},
+         {"texture", "engine://particles/textures/smoke_puff_4x4"},
          {"flipbook", {{"columns", 4}, {"rows", 4}, {"frames_per_sec", 12.0}, {"random_start_frame", true}}},
          {"velocity_stretch_sec", 0.02}}
     );
@@ -271,7 +272,7 @@ TEST_CASE("Particles: a sprite takes a texture, a flipbook, rotation and a veloc
     const world::ParticleEmitterDescription& Emitter = Parsed.Emitters.at(0);
     CHECK(Emitter.RotationDeg.Max == Catch::Approx(360.0f));
     CHECK(Emitter.RotationSpeedDegPerSec.Min == Catch::Approx(-90.0f));
-    CHECK(Emitter.TexturePath == "particles/textures/smoke_puff_4x4");
+    CHECK(Emitter.TexturePath == "engine://particles/textures/smoke_puff_4x4");
     CHECK(Emitter.FlipbookColumns == 4u);
     CHECK(Emitter.FlipbookRows == 4u);
     CHECK(Emitter.FlipbookFramesPerSec == Catch::Approx(12.0f));
@@ -339,6 +340,44 @@ TEST_CASE("Particles: continuous emission follows the rate in game time", "[part
     Simulation.Step(SimWorld);
     CHECK(SimWorld.TryGet<world::ParticleEffectComponent>(Entity)->LiveParticles == 17u);
     CHECK(Simulation.GetLiveParticleCount() == 17u);
+}
+
+TEST_CASE("Particles: a burst interval repeats the burst while the effect emits", "[particles][world]") {
+    world::World SimWorld;
+    world::ParticleSimulation Simulation;
+    LoadEffect(
+        Simulation,
+        OneEmitterEffect(
+            {{"burst_count", 5}, {"burst_interval_sec", 0.5}, {"duration_sec", 1.0}},
+            nlohmann::json::array({{{"type", "Lifetime"}, {"sec", 0.25}}})
+        )
+    );
+    // On an entity: a burst when it starts emitting, then every interval while enabled.
+    const world::EntityId Entity = AddEffectEntity(SimWorld);
+    StepFrames(Simulation, SimWorld, 1, 0.25f);
+    REQUIRE(Simulation.GetEntityInstances().size() == 1u);
+    CHECK(Simulation.GetEntityInstances().begin()->second.GetSpawnedTotal() == 5u);
+    StepFrames(Simulation, SimWorld, 1, 0.25f);
+    CHECK(Simulation.GetEntityInstances().begin()->second.GetSpawnedTotal() == 5u);
+    StepFrames(Simulation, SimWorld, 4, 0.25f);
+    CHECK(Simulation.GetEntityInstances().begin()->second.GetSpawnedTotal() == 15u);
+    SimWorld.TryGet<world::ParticleEffectComponent>(Entity)->Enabled = false;
+    StepFrames(Simulation, SimWorld, 4, 0.25f);
+    CHECK(Simulation.GetEntityInstances().begin()->second.GetSpawnedTotal() == 15u);
+
+    // Played: the burst at Play restarts the interval, so the next one comes at 0.5 s; 1.0 s is past duration_sec.
+    // The instance ends once the last particles' lifetime has passed.
+    gameplay::GameParticles(Simulation).Play(TestEffectPath, core::WorldPosition64{}, core::Vec3{0.0f, 1.0f, 0.0f});
+    StepFrames(Simulation, SimWorld, 3, 0.25f);
+    REQUIRE(Simulation.GetPlayedInstances().size() == 1u);
+    CHECK(Simulation.GetPlayedInstances().front().GetSpawnedTotal() == 10u);
+    StepFrames(Simulation, SimWorld, 3, 0.25f);
+    CHECK(Simulation.GetPlayedInstances().empty());
+
+    CHECK(
+        ParseError(OneEmitterEffect({{"burst_interval_sec", -1.0}}, nlohmann::json::array()))
+            .find("burst_interval_sec") != std::string::npos
+    );
 }
 
 TEST_CASE("Particles: a played effect starts at its position along its direction", "[particles][world]") {
@@ -552,6 +591,21 @@ TEST_CASE("Particles: the sample effect files load", "[particles][world][game_pr
              "games/first_person_sample/content/particles/muzzle_flash.particle.json",
              "games/first_person_sample/content/particles/impact_debris.particle.json",
              "games/third_person_sample/content/particles/goal_sparkles.particle.json",
+             "content/particles/benchmark_fountain.particle.json",
+             "content/particles/showcase/campfire.particle.json",
+             "content/particles/showcase/welding_sparks.particle.json",
+             "content/particles/showcase/magic_aura.particle.json",
+             "content/particles/showcase/steam_vent.particle.json",
+             "content/particles/showcase/dust_motes.particle.json",
+             "content/particles/showcase/water_fountain.particle.json",
+             "content/particles/showcase/fire_pillar.particle.json",
+             "content/particles/showcase/metal_shards.particle.json",
+             "content/particles/showcase/falling_leaves.particle.json",
+             "content/particles/showcase/earth_rubble.particle.json",
+             "content/particles/showcase/smoke_plume.particle.json",
+             "content/particles/showcase/explosion.particle.json",
+             "content/particles/showcase/blood_splatter.particle.json",
+             "content/particles/showcase/fireworks.particle.json",
          }) {
         INFO(Relative);
         std::ifstream File(GetContentDirectory().parent_path() / Relative);
@@ -568,7 +622,13 @@ TEST_CASE("Particles: the sample effect files load", "[particles][world][game_pr
                 continue;
             }
             INFO(Emitter.TexturePath);
-            CHECK(std::filesystem::exists(GetContentDirectory() / (Emitter.TexturePath + ".png")));
+            constexpr std::string_view EngineRoot = "engine://";
+            REQUIRE(Emitter.TexturePath.starts_with(EngineRoot));
+            CHECK(
+                std::filesystem::exists(
+                    GetContentDirectory() / (Emitter.TexturePath.substr(EngineRoot.size()) + ".png")
+                )
+            );
         }
     }
 }
@@ -587,7 +647,6 @@ public:
         Config.Mode = runtime::RuntimeMode::Headless;
         Config.Graphics = WithGraphics ? runtime::GraphicsMode::Enabled : runtime::GraphicsMode::Disabled;
         Config.EnableGpuValidation = WithGraphics;
-        Config.DemoScene = render::DemoSceneKind::WorldScene;
         Config.ContentRootDirectory = GetContentDirectory().string();
         Config.InitialScenePath = ScenePath;
         Config.DeterministicClock = true;
@@ -847,7 +906,6 @@ namespace {
     const render::RenderVolumetricSettings& Volumetrics = {}
 ) {
     render::RenderScene Scene{};
-    Scene.UsePbrPipeline = true;
     Scene.Camera.WorldOrigin = core::WorldPosition64{0.0, 0.0, 0.0};
     Scene.Camera.Forward = core::Vec3{0.0f, 0.0f, -1.0f};
     Scene.Camera.AspectRatio = 320.0f / 240.0f;
@@ -899,7 +957,6 @@ TEST_CASE(
     Config.EnableValidation = true;
     Config.EnableSwapchain = false;
     Config.EnableReadback = true;
-    Config.DemoScene = render::DemoSceneKind::WorldScene;
     if (!TargetRenderer.Initialize(Config)) {
         PLANA_TEST_GPU_UNAVAILABLE("No Vulkan 1.3 GPU/ICD available; skipping particle lighting test");
     }
@@ -920,7 +977,7 @@ TEST_CASE(
 
     // A texture that cannot be loaded draws the round dot.
     render::RenderParticleEmitter Missing = TestSprite(2u);
-    Missing.TexturePath = "particles/textures/does_not_exist";
+    Missing.TexturePath = "engine://particles/textures/does_not_exist";
     Missing.FlipbookColumns = 2u;
     Missing.FlipbookRows = 2u;
     const render::ImageRgba8 Round = RenderSprites(TargetRenderer, {TestSprite(2u)});
@@ -955,7 +1012,6 @@ TEST_CASE("Particles: sort priority orders emitters; fog in front dims them", "[
     Config.EnableValidation = true;
     Config.EnableSwapchain = false;
     Config.EnableReadback = true;
-    Config.DemoScene = render::DemoSceneKind::WorldScene;
     if (!TargetRenderer.Initialize(Config)) {
         PLANA_TEST_GPU_UNAVAILABLE("No Vulkan 1.3 GPU/ICD available; skipping particle order test");
     }
@@ -1006,4 +1062,42 @@ TEST_CASE("Particles: sort priority orders emitters; fog in front dims them", "[
 
     const rhi::ValidationStats Validation = TargetRenderer.GetDevice().GetValidationStats();
     CHECK(Validation.ErrorCount == 0u);
+}
+
+TEST_CASE("Particles: the particle showcase scene draws every effect", "[particles][render][gpu]") {
+    const test::ScopedConsoleSilence ConsoleSilence;
+    runtime::RuntimeConfig Config{};
+    Config.InstanceName = "plana-particle-showcase";
+    Config.Mode = runtime::RuntimeMode::Headless;
+    Config.Graphics = runtime::GraphicsMode::Enabled;
+    Config.EnableGpuValidation = true;
+    Config.ContentRootDirectory = GetContentDirectory().string();
+    Config.InitialScenePath = "engine://scenes/particle_showcase.scene.json";
+    Config.Window.Width = 1280;
+    Config.Window.Height = 720;
+    Config.DeterministicClock = true;
+    Config.WorkerThreads = 2;
+    Config.EnableHotReload = false;
+    runtime::Runtime Engine;
+    if (!Engine.Initialize(Config)) {
+        PLANA_TEST_GPU_UNAVAILABLE("No Vulkan 1.3 GPU/ICD available; skipping particle showcase test");
+    }
+    // Two seconds, so the smoke and steam have risen and every repeating burst has fired at least once.
+    render::ImageRgba8 Image{};
+    for (int Frame = 1; Frame <= 216; ++Frame) {
+        REQUIRE(Engine.StepFrame());
+        if (Frame == 6 || Frame == 30 || Frame == 66 || Frame == 120 || Frame == 150 || Frame == 186 || Frame == 216) {
+            REQUIRE(Engine.RenderAndCaptureOffscreen(Image, true));
+            (void)test::SaveTestImage(std::format("particle_showcase_{:03}", Frame), Image);
+        }
+    }
+
+    // Every effect file loaded and its particles are alive on the GPU (counted a few frames late).
+    const nlohmann::json Particles = Engine.Inspect()["particles"];
+    CHECK(Particles["instances"].size() == 14u);
+    for (const nlohmann::json& Instance : Particles["instances"]) {
+        INFO(Instance["effect_path"].get<std::string>());
+        CHECK(Instance["live_particles"].get<u64>() > 0u);
+    }
+    CHECK(Engine.GetRenderer()->GetDevice().GetValidationStats().ErrorCount == 0u);
 }

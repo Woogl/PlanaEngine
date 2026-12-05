@@ -195,7 +195,6 @@ public:
     LifecycleHookId AddOnEntityCreated(WorldEntityCallback Callback);
     LifecycleHookId AddOnEntityDestroyed(EntityLifecycleCallback Callback);
     LifecycleHookId AddOnEntityDestroyed(WorldEntityCallback Callback);
-    [[nodiscard]] WorldLifecycleSubscription SubscribeEntityCreated(WorldEntityCallback Callback);
     [[nodiscard]] WorldLifecycleSubscription SubscribeEntityDestroyed(WorldEntityCallback Callback);
     void RemoveLifecycleHook(LifecycleHookId HookId) noexcept;
 
@@ -326,10 +325,6 @@ public:
         return Resources.erase(std::type_index(typeid(ResourceType))) > 0;
     }
 
-    [[nodiscard]] usize GetResourceCount() const noexcept {
-        return Resources.size();
-    }
-
     [[nodiscard]] bool IsIterating() const noexcept {
         return IterationLockDepth > 0;
     }
@@ -393,6 +388,9 @@ public:
                     Rest
                 );
             }
+
+            ScopedIterationLock(const ScopedIterationLock&) = delete;
+            ScopedIterationLock& operator=(const ScopedIterationLock&) = delete;
 
             ~ScopedIterationLock() noexcept {
                 std::apply(

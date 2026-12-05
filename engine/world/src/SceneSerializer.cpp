@@ -245,7 +245,10 @@ bool SceneSerializer::LoadFromJson(World& TargetWorld, const nlohmann::json& Roo
         std::string Name;
         std::string Tag;
         const nlohmann::json* Components = nullptr;
-        (void)ParseEntityEntry(Entry, Id, Name, Tag, Components, OutError);
+        // Validation above already parsed every entry; the check keeps Components non-null here.
+        if (!ParseEntityEntry(Entry, Id, Name, Tag, Components, OutError)) {
+            return false;
+        }
 
         const EntityId Created = TargetWorld.CreateEntity(Name, Id);
         if (!Name.empty() || !Tag.empty()) {
@@ -315,7 +318,10 @@ bool SceneSerializer::HotReloadFromJson(
         std::string Name;
         std::string Tag;
         const nlohmann::json* Components = nullptr;
-        (void)ParseEntityEntry(Entry, Id, Name, Tag, Components, OutError);
+        // Validation above already parsed every entry; the check keeps Components non-null here.
+        if (!ParseEntityEntry(Entry, Id, Name, Tag, Components, OutError)) {
+            return false;
+        }
 
         const nlohmann::json* PreviousEntry = nullptr;
         if (Id.IsValid()) {
@@ -453,26 +459,6 @@ bool SceneSerializer::LoadSceneFile(
         return false;
     }
     return LoadFromJson(TargetWorld, Parsed, OutError);
-}
-
-bool SceneSerializer::HotReloadSceneFile(
-    World& TargetWorld,
-    const platform::VirtualFileSystem& Vfs,
-    std::string_view LogicalOrPhysicalPath,
-    std::string& OutError
-) {
-    std::string RawText;
-    if (!Vfs.ReadText(LogicalOrPhysicalPath, RawText)) {
-        OutError = std::format("scene file not found: '{}'", LogicalOrPhysicalPath);
-        return false;
-    }
-
-    const nlohmann::json Parsed = nlohmann::json::parse(RawText, nullptr, false);
-    if (Parsed.is_discarded()) {
-        OutError = std::format("invalid JSON syntax in scene file '{}'", LogicalOrPhysicalPath);
-        return false;
-    }
-    return HotReloadFromJson(TargetWorld, Parsed, OutError);
 }
 
 }  // namespace plana::world

@@ -70,7 +70,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # headless-sanitize: AddressSanitizer + UndefinedBehaviorSanitizer (CMakePresets.json, PLANA_ENABLE_SANITIZERS).
+        # headless-sanitize-address: AddressSanitizer + UndefinedBehaviorSanitizer; headless-sanitize-thread:
+        # ThreadSanitizer (CMakePresets.json, PLANA_SANITIZER).
         preset: [headless-release]
     env:
       RUN_BUILD: 'true'
@@ -82,6 +83,8 @@ jobs:
       PLANA_TEST_IMAGE_DIR: ${{ matrix.preset == 'headless-release' && format('{0}/scratch/test-images', github.workspace) || '' }}
       # Tests tagged [perf] still run alone (tests/CMakeLists.txt).
       CTEST_PARALLEL_LEVEL: '4'
+      # headless-debug is built with gcov instrumentation for the changed-line coverage check below.
+      PLANA_ENABLE_COVERAGE: ${{ matrix.preset == 'headless-debug' && 'ON' || 'OFF' }}
     steps:
       - name: Skip build (docs-only change)
         if: env.RUN_BUILD != 'true'
@@ -91,7 +94,9 @@ jobs:
         if: env.RUN_BUILD == 'true'
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # A pull request checks out its merge commit; its first parent (HEAD^1) is the base the coverage
+          # check compares against.
+          fetch-depth: 2
 
       - name: Read runner image version
         id: runner-image
@@ -143,7 +148,7 @@ jobs:
           # Drop .deb files of older versions so the cache entry only holds what this install used.
           sudo apt-get autoclean -o Dir::Cache::Archives="$HOME/apt-archives" > /dev/null || true
 
-      # Both presets install the same packages; headless-debug saves the entry.
+      # All presets install the same packages; headless-debug saves the entry.
       - name: Save apt package downloads
         if: ${{ !cancelled() && env.RUN_BUILD == 'true' && github.event_name == 'push' && matrix.preset == 'headless-debug' && steps.apt-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -215,27 +220,35 @@ jobs:
             build-cache-linux-${{ matrix.preset }}-${{ steps.runner-image.outputs.version }}-
             build-cache-linux-${{ matrix.preset }}-
 
+      # ThreadSanitizer's runtime cannot map its shadow memory under Ubuntu 24.04's default 32 bits of mmap
+      # randomization and aborts with "unexpected memory mapping"; 28 bits is the value it supports.
+      - name: Lower mmap randomization for ThreadSanitizer
+        if: env.RUN_BUILD == 'true' && matrix.preset == 'headless-sanitize-thread'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
       - name: Configure, Build, and Test
         if: env.RUN_BUILD == 'true'
         run: |
           cmake --preset headless-release
           cmake --build --preset headless-release
-          mkdir -p "$PWD/scratch/after" "$PWD/scratch/before"
-          PLANA_TEST_IMAGE_DIR="$PWD/scratch/after" build/headless-release/bin/plana_tests "[particles]" || true
-          git checkout -q 8ff3f50^
-          cmake --build --preset headless-release
-          PLANA_TEST_IMAGE_DIR="$PWD/scratch/before" build/headless-release/bin/plana_tests "[particles]" || true
+          mkdir -p "$PWD/scratch/after"
+          PLANA_TEST_IMAGE_DIR="$PWD/scratch/after" build/headless-release/bin/plana_tests "Particles: the particle showcase scene draws every effect" || true
           python3 - <<'PY'
           import base64, io, pathlib
           from PIL import Image
-          for label in ("before", "after"):
-              for path in sorted(pathlib.Path("scratch", label).glob("*.png")):
-                  buffer = io.BytesIO()
-                  Image.open(path).convert("RGB").save(buffer, "JPEG", quality=88)
-                  data = base64.b64encode(buffer.getvalue()).decode()
-                  for index in range(0, len(data), 6000):
-                      print(f"IMG64 {label}/{path.stem} {index // 6000} {data[index:index + 6000]}")
+          for path in sorted(pathlib.Path("scratch", "after").glob("*.png")):
+              buffer = io.BytesIO()
+              Image.open(path).convert("RGB").save(buffer, "JPEG", quality=88)
+              data = base64.b64encode(buffer.getvalue()).decode()
+              for index in range(0, len(data), 6000):
+                  print(f"IMG64 after/{path.stem} {index // 6000} {data[index:index + 6000]}")
           PY
+
+      # AGENTS.md rule tests-with-every-change: the tests must run at least 80% of the engine/tools/games lines a
+      # pull request changes. The job summary lists the lines they miss.
+      - name: Changed-line coverage
+        if: env.RUN_BUILD == 'true' && matrix.preset == 'headless-debug' && github.event_name == 'pull_request'
+        run: bash scripts/ci/changed_line_coverage.sh build/headless-debug HEAD^1
 
       - name: Build cache statistics
         if: ${{ !cancelled() && env.RUN_BUILD == 'true' }}
@@ -268,7 +281,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: bash scripts/ci/delete_old_build_caches.sh "build-cache-linux-${{ matrix.preset }}-${{ steps.runner-image.outputs.version }}-" "build-cache-linux-${{ matrix.preset }}-${{ steps.runner-image.outputs.version }}-${{ github.sha }}"
 
-      # Both presets build the same ports; the first to finish saves the shared entry.
+      # All presets build the same ports; the first to finish saves the shared entry.
       - name: Save vcpkg binary archives
         if: ${{ !cancelled() && env.RUN_BUILD == 'true' && github.event_name == 'push' && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4

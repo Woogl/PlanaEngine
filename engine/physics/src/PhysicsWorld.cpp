@@ -13,6 +13,7 @@
 #include "PhysicsWorldInternal.h"
 #include "plana/asset/BuiltinPrimitives.h"
 #include "plana/core/Assert.h"
+#include "plana/core/EnumNames.h"
 #include "plana/core/Log.h"
 #include "plana/core/Profiler.h"
 #include "plana/world/Components.h"
@@ -710,10 +711,6 @@ void PhysicsWorld::SetGravity(const core::Vec3& Gravity) {
     if (IsInitialized()) {
         Impl->Sim->JoltSystem.SetGravity(ToJoltVec3(Gravity));
     }
-}
-
-core::Vec3 PhysicsWorld::GetGravity() const noexcept {
-    return Impl ? Impl->Config.Gravity : core::Vec3{0.0f, -9.81f, 0.0f};
 }
 
 SurfaceMaterialTable& PhysicsWorld::GetSurfaces() noexcept {
@@ -1749,7 +1746,7 @@ nlohmann::json PhysicsWorld::InspectEntity(const world::World& TargetWorld, worl
         Out["rigid_body"] = {
             {"jolt_body_id", Record.BodyId.GetIndexAndSequenceNumber()},
             {"active", Active},
-            {"surface", SurfaceTypeToString(Record.Surface)},
+            {"surface", std::string(core::EnumName(Record.Surface))},
             {"linear_velocity",
              {Record.LastLinearVelocity.x, Record.LastLinearVelocity.y, Record.LastLinearVelocity.z}},
             {"angular_velocity",

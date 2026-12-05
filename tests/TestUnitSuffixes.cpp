@@ -79,7 +79,6 @@ constexpr auto LegacyFieldsWithoutUnit = std::to_array<std::string_view>({
     "EnvironmentLookParams.AmbientRadiance",
     "CameraTuningParams.PivotOffset",
     "CameraTuningParams.ShoulderOffset",
-    "CameraTuningParams.CollisionPullInRate",
     "CameraTuningParams.CollisionRecoverRate",
     "CameraTuningParams.LookSensitivityDegPerUnit",
     "CameraTuningParams.FovBlendRate",
@@ -212,7 +211,6 @@ TEST_CASE("Every reflected measurement names its unit", "[core][reflection][guar
     runtime::RuntimeConfig Config{};
     Config.Mode = runtime::RuntimeMode::Headless;
     Config.Graphics = runtime::GraphicsMode::Disabled;
-    Config.DemoScene = render::DemoSceneKind::WorldScene;
     Config.GameModule = &GameModule;
 #if defined(PLANA_TEST_CONTENT_DIR)
     Config.ContentRootDirectory = PLANA_TEST_CONTENT_DIR;

@@ -10,7 +10,13 @@ option(PLANA_ENABLE_TRACY "Enable Tracy CPU/GPU profiler instrumentation" OFF)
 option(PLANA_BUILD_TESTS "Build PlanaEngine automated test suite" ON)
 option(PLANA_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(PLANA_ENFORCE_STYLE "Enforce clang-tidy and clang-format coding style checks" ON)
-option(PLANA_ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang only)" OFF)
+# Sanitizer build (GCC/Clang only): empty = none, address = AddressSanitizer + UndefinedBehaviorSanitizer,
+# thread = ThreadSanitizer. The two cannot share one build, so each has its own headless-sanitize-* preset.
+set(PLANA_SANITIZER "" CACHE STRING "Sanitizer build: empty (none), address or thread")
+set_property(CACHE PLANA_SANITIZER PROPERTY STRINGS "" address thread)
+# Line coverage (GCC/Clang, gcov format). Linux CI turns it on for headless-debug and fails a pull request whose
+# changed lines the tests do not run (scripts/ci/changed_line_coverage.sh).
+option(PLANA_ENABLE_COVERAGE "Instrument every target for gcov line coverage" OFF)
 
 if(NOT PLANA_HEADLESS_ONLY)
     list(APPEND VCPKG_MANIFEST_FEATURES "window")
@@ -253,13 +259,28 @@ else()
 endif()
 
 # Sanitizers apply to every target (tools and tests too) so instrumented libraries always link an instrumented
-# executable. Options and the third-party leak suppressions are in the headless-sanitize test preset.
-if(PLANA_ENABLE_SANITIZERS)
+# executable. Runtime options and third-party suppressions are in the headless-sanitize-* test presets.
+if(NOT PLANA_SANITIZER STREQUAL "")
     if(MSVC)
-        message(FATAL_ERROR "PLANA_ENABLE_SANITIZERS needs GCC or Clang (use the headless-sanitize preset on Linux).")
+        message(FATAL_ERROR "PLANA_SANITIZER needs GCC or Clang (use a headless-sanitize-* preset on Linux).")
     endif()
-    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
+    if(PLANA_SANITIZER STREQUAL "address")
+        add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined)
+    elseif(PLANA_SANITIZER STREQUAL "thread")
+        add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=thread)
+    else()
+        message(FATAL_ERROR "PLANA_SANITIZER is '${PLANA_SANITIZER}'; use empty, address or thread.")
+    endif()
+endif()
+
+if(PLANA_ENABLE_COVERAGE)
+    if(MSVC)
+        message(FATAL_ERROR "PLANA_ENABLE_COVERAGE needs GCC or Clang.")
+    endif()
+    add_compile_options(--coverage)
+    add_link_options(--coverage)
 endif()
 
 # ------------------------------------------------------------------------------
@@ -273,6 +294,7 @@ find_package(volk CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
 find_package(lodepng CONFIG REQUIRED)
+find_package(magic_enum CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
 
 if(NOT PLANA_HEADLESS_ONLY)

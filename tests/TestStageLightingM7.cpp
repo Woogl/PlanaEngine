@@ -36,7 +36,6 @@ using namespace plana;
     Config.Mode = runtime::RuntimeMode::Headless;
     Config.Graphics = runtime::GraphicsMode::Enabled;
     Config.EnableGpuValidation = true;
-    Config.DemoScene = render::DemoSceneKind::WorldScene;
     Config.ContentRootDirectory = GetContentDirectory().string();
     Config.InitialScenePath = PLANA_TEST_SCENE_DIR "/m8_stage_timeline.scene.json";
     Config.Window.Width = Width;
@@ -136,7 +135,7 @@ TEST_CASE("M7 Exit Gate: 1080p stage showcase holds the 60 FPS GPU budget", "[re
     const rhi::DeviceProperties& Props = TargetRenderer->GetDevice().GetProperties();
     if (Props.IsSoftwareRasterizer) {
         Engine.Shutdown();
-        SKIP("1080p stage budget is measured on hardware GPUs only (scripts/benchmark_m8.ps1)");
+        SKIP("1080p stage budget is measured on hardware GPUs only (scripts/benchmark.ps1 -Benchmark Stage)");
     }
     REQUIRE(Engine.StepFrames(8) == 8ULL);
     f64 TotalGpuMs = 0.0;

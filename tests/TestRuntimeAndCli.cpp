@@ -18,7 +18,6 @@
 #include "plana/agent/AgentDispatcher.h"
 #include "plana/cli/CliApp.h"
 #include "plana/core/Log.h"
-#include "plana/core/Memory.h"
 #include "plana/gameplay/GameModule.h"
 #include "plana/physics/PhysicsComponents.h"
 #include "plana/physics/PhysicsWorld.h"
@@ -74,7 +73,6 @@ TEST_CASE("Free camera ascends/descends with RMB + E/Q only", "[runtime][input]"
     runtime::RuntimeConfig Config{};
     Config.Mode = runtime::RuntimeMode::Headless;
     Config.Graphics = runtime::GraphicsMode::Disabled;
-    Config.DemoScene = render::DemoSceneKind::WorldScene;
     Config.DeterministicClock = true;
     Config.WorkerThreads = 1;
 
@@ -172,16 +170,11 @@ TEST_CASE("Runtime executes explicit 8-stage pipeline deterministically in Headl
     for (FrameStage Stage : AllStages) {
         EngineRuntime.RegisterStageCallback(
             Stage,
-            [Stage, &RecordedStages, &ParallelPhysicsWork](
-                const plana::runtime::FrameContext& Context,
-                plana::core::JobSystem& Jobs,
-                plana::core::LinearAllocator& FrameArena
-            ) {
+            [Stage,
+             &RecordedStages,
+             &ParallelPhysicsWork](const plana::runtime::FrameContext& Context, plana::core::JobSystem& Jobs) {
                 (void)Context;
                 RecordedStages.push_back(Stage);
-
-                auto Scratch = FrameArena.AllocateSpan<plana::u64>(64);
-                REQUIRE(Scratch.size() == 64);
 
                 if (Stage == FrameStage::Physics) {
                     auto Handle = Jobs.ParallelFor(64, 16, [&](plana::u32) {
@@ -434,7 +427,6 @@ TEST_CASE("Runtime runs engine and game module systems through one SystemSchedul
     plana::runtime::RuntimeConfig Config{};
     Config.Mode = plana::runtime::RuntimeMode::Headless;
     Config.Graphics = plana::runtime::GraphicsMode::Disabled;
-    Config.DemoScene = plana::render::DemoSceneKind::WorldScene;
     Config.WorkerThreads = 2;
     Config.DeterministicClock = true;
 
@@ -535,7 +527,6 @@ TEST_CASE(
     plana::runtime::RuntimeConfig Config{};
     Config.Mode = plana::runtime::RuntimeMode::Headless;
     Config.Graphics = plana::runtime::GraphicsMode::Disabled;
-    Config.DemoScene = plana::render::DemoSceneKind::WorldScene;
     Config.WorkerThreads = 2;
     Config.DeterministicClock = true;
     REQUIRE(EngineRuntime.Initialize(Config));
@@ -602,7 +593,7 @@ TEST_CASE("CLI argument parser and headless execution entry point", "[cli]") {
     const std::array<std::string_view, 4> HeadlessBeforeDevTools = {
         "--headless",
         "--scene",
-        "cube",
+        "sandbox",
         "--devtools",
     };
     const auto ParsedDevToolsOrder = plana::cli::ParseArgs(HeadlessBeforeDevTools);
@@ -610,8 +601,7 @@ TEST_CASE("CLI argument parser and headless execution entry point", "[cli]") {
     REQUIRE(ParsedDevToolsOrder.Options.LaunchDevTools);
     REQUIRE(ParsedDevToolsOrder.Options.Mode == plana::runtime::RuntimeMode::Headless);
     REQUIRE(!ParsedDevToolsOrder.Options.Maximized);
-    REQUIRE(ParsedDevToolsOrder.Options.DemoScene == plana::render::DemoSceneKind::RotatingCube);
-    REQUIRE(ParsedDevToolsOrder.Options.SceneFilePath.empty());
+    REQUIRE(ParsedDevToolsOrder.Options.SceneFilePath == "engine://scenes/default_sandbox.scene.json");
 
     // --devtools defaults to maximized Window mode unless explicit window dimensions are passed
     const std::array<std::string_view, 1> DevToolsDefaultArgs = {"--devtools"};
@@ -621,14 +611,11 @@ TEST_CASE("CLI argument parser and headless execution entry point", "[cli]") {
     REQUIRE(ParsedDevToolsDefault.Options.Mode == plana::runtime::RuntimeMode::Window);
     REQUIRE(ParsedDevToolsDefault.Options.Maximized);
     // --devtools without --scene opens an empty world (scenes are picked from "Scene > Load Scene")
-    REQUIRE(ParsedDevToolsDefault.Options.DemoScene == plana::render::DemoSceneKind::WorldScene);
-    REQUIRE(ParsedDevToolsDefault.Options.StartEmptyWorldScene);
     REQUIRE(ParsedDevToolsDefault.Options.SceneFilePath.empty());
 
     const std::array<std::string_view, 3> DevToolsSceneArgs = {"--devtools", "--scene", "sandbox"};
     const auto ParsedDevToolsScene = plana::cli::ParseArgs(DevToolsSceneArgs);
     REQUIRE(ParsedDevToolsScene.Ok);
-    REQUIRE(!ParsedDevToolsScene.Options.StartEmptyWorldScene);
     REQUIRE(ParsedDevToolsScene.Options.SceneFilePath == "engine://scenes/default_sandbox.scene.json");
 
     const std::array<std::string_view, 5> DevToolsSizedArgs = {
@@ -692,7 +679,7 @@ plana::runtime::RuntimeStats RunWithStalledFirstFrame(plana::u64 WarmupFrames, n
 
     EngineRuntime.RegisterStageCallback(
         FrameStage::PrePhysics,
-        [](const plana::runtime::FrameContext& Context, plana::core::JobSystem&, plana::core::LinearAllocator&) {
+        [](const plana::runtime::FrameContext& Context, plana::core::JobSystem&) {
             if (Context.FrameIndex == 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(40));
             }
@@ -772,7 +759,7 @@ TEST_CASE("Runtime counts long frames and perf.snapshot can skip the GPU wait", 
     // Frames 1 and 3 stall past the threshold; the others run in well under a millisecond headless.
     EngineRuntime.RegisterStageCallback(
         plana::runtime::FrameStage::PrePhysics,
-        [](const plana::runtime::FrameContext& Context, plana::core::JobSystem&, plana::core::LinearAllocator&) {
+        [](const plana::runtime::FrameContext& Context, plana::core::JobSystem&) {
             if (Context.FrameIndex == 1 || Context.FrameIndex == 3) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(40));
             }

@@ -8,7 +8,6 @@
 #include "plana/asset/AssetFormat.h"
 #include "plana/core/Log.h"
 #include "plana/render/OverlayTypes.h"
-#include "plana/render/ProceduralGeometry.h"
 
 namespace plana::render {
 
@@ -24,8 +23,7 @@ using rhi::ShaderStage;
     std::string_view EntryPoint,
     ShaderStage StageKind,
     std::string_view DebugName,
-    rhi::ShaderHandle Shaders::* Slot,
-    rhi::ShaderReflection Shaders::* ReflectionSlot = nullptr
+    rhi::ShaderHandle Shaders::* Slot
 ) {
     return ShaderRecipe{
         .ModuleName = ModuleName,
@@ -34,7 +32,6 @@ using rhi::ShaderStage;
         .Stage = StageKind,
         .DebugName = DebugName,
         .Slot = Slot,
-        .ReflectionSlot = ReflectionSlot,
     };
 }
 
@@ -42,26 +39,6 @@ using rhi::ShaderStage;
 [[nodiscard]] std::vector<ShaderRecipe> BuildShaderRecipes() {
     // Kept in the original startup order.
     return {
-        Stage("Triangle", "Triangle.slang", "VertexMain", ShaderStage::Vertex, "TriangleVS", &Shaders::TriangleVs),
-        Stage("Triangle", "Triangle.slang", "FragmentMain", ShaderStage::Fragment, "TriangleFS", &Shaders::TriangleFs),
-        Stage(
-            "LitCube",
-            "LitCube.slang",
-            "VertexMain",
-            ShaderStage::Vertex,
-            "LitCubeVS",
-            &Shaders::CubeVs,
-            &Shaders::CubeVsReflection
-        ),
-        Stage(
-            "LitCube",
-            "LitCube.slang",
-            "FragmentMain",
-            ShaderStage::Fragment,
-            "LitCubeFS",
-            &Shaders::CubeFs,
-            &Shaders::CubeFsReflection
-        ),
         Stage("DebugLine", "DebugLine.slang", "VertexMain", ShaderStage::Vertex, "DebugLineVS", &Shaders::DebugLineVs),
         Stage(
             "DebugLine",
@@ -566,52 +543,6 @@ using rhi::ShaderStage;
     std::vector<PipelineRecipe> Out;
     Out.reserve(32);
 
-    Out.push_back(Graphics("TrianglePipeline", &Pipes::TrianglePipeline, [](const Shaders& S) {
-        return rhi::GraphicsPipelineDescription{
-            .VertexShader = S.TriangleVs,
-            .FragmentShader = S.TriangleFs,
-            .VertexAttributes =
-                {
-                    {.Location = 0, .AttributeFormat = rhi::Format::RGB32Float, .OffsetBytes = 0},
-                    {.Location = 1, .AttributeFormat = rhi::Format::RGB32Float, .OffsetBytes = sizeof(core::Vec3)},
-                },
-            .VertexStrideBytes = sizeof(TriangleVertex),
-            .ColorAttachmentFormats = {rhi::Format::RGBA8Unorm},
-            .DepthAttachmentFormat = rhi::Format::D32Float,
-            .DepthTestEnable = false,
-            .DepthWriteEnable = false,
-            .Cull = CullMode::None,
-            .PushConstantBytes = 0,
-            .DebugName = "TrianglePipeline",
-        };
-    }));
-    Out.push_back(Graphics("LitProceduralPipeline", &Pipes::CubePipeline, [](const Shaders& S) {
-        const u32 ReflectedPushSize = std::max<u32>(
-            {static_cast<u32>(sizeof(GpuDrawPushConstants)),
-             S.CubeVsReflection.PushConstantBytes,
-             S.CubeFsReflection.PushConstantBytes}
-        );
-        return rhi::GraphicsPipelineDescription{
-            .VertexShader = S.CubeVs,
-            .FragmentShader = S.CubeFs,
-            .VertexAttributes =
-                {
-                    {.Location = 0, .AttributeFormat = rhi::Format::RGB32Float, .OffsetBytes = 0},
-                    {.Location = 1, .AttributeFormat = rhi::Format::RGB32Float, .OffsetBytes = 12},
-                    {.Location = 2, .AttributeFormat = rhi::Format::RGB32Float, .OffsetBytes = 24},
-                    {.Location = 3, .AttributeFormat = rhi::Format::RG32Float, .OffsetBytes = 36},
-                },
-            .VertexStrideBytes = sizeof(StaticMeshVertex),
-            .ColorAttachmentFormats = {rhi::Format::RGBA8Unorm},
-            .DepthAttachmentFormat = rhi::Format::D32Float,
-            .DepthTestEnable = true,
-            .DepthWriteEnable = true,
-            .DepthCompare = rhi::CompareOp::LessOrEqual,
-            .Cull = CullMode::Back,
-            .PushConstantBytes = ReflectedPushSize,
-            .DebugName = "LitProceduralPipeline",
-        };
-    }));
     Out.push_back(Graphics("DebugLineDepthPipeline", &Pipes::DebugLineDepthPipeline, [](const Shaders& S) {
         return DebugLineDescription(S, true, "DebugLineDepthPipeline");
     }));
@@ -1031,11 +962,6 @@ PipelineRegistry::PipelineRegistry()
     : Shaders(BuildShaderRecipes())
     , Pipelines(BuildPipelineRecipes()) {}
 
-const PipelineRecipe* PipelineRegistry::FindPipeline(std::string_view Name) const noexcept {
-    const auto Found = std::ranges::find(Pipelines, Name, &PipelineRecipe::Name);
-    return (Found != Pipelines.end()) ? &*Found : nullptr;
-}
-
 bool PipelineRegistry::CompileShaders(
     rhi::Device& Device,
     rhi::ShaderCompiler& Compiler,
@@ -1068,9 +994,6 @@ bool PipelineRegistry::CompileShaders(
             OutShaders.*Recipe.Slot = {};
             AllCompiled = false;
             continue;
-        }
-        if (Recipe.ReflectionSlot != nullptr) {
-            OutShaders.*Recipe.ReflectionSlot = Blob.Reflection;
         }
         OutShaders.*Recipe.Slot =
             Device.CreateShader(Blob.SpirvWords, Recipe.Stage, Blob.Reflection.SpirvEntryPoint, Recipe.DebugName);
@@ -1140,40 +1063,6 @@ void PipelineRegistry::DestroyPipelines(rhi::Device& Device, RendererPipelines& 
             Slot = {};
         }
     }
-}
-
-bool PipelineRegistry::RebuildPipeline(
-    std::string_view Name,
-    rhi::Device& Device,
-    const RendererShaders& ShaderSet,
-    RendererPipelines& InOutPipelines,
-    std::vector<RetiredPipeline>& OutRetired
-) const {
-    const PipelineRecipe* Recipe = FindPipeline(Name);
-    if (Recipe == nullptr) {
-        return false;
-    }
-    if (Recipe->GraphicsSlot != nullptr) {
-        const rhi::GraphicsPipelineHandle Fresh =
-            Device.CreateGraphicsPipeline(Recipe->MakeGraphicsDescription(ShaderSet));
-        if (!Fresh.IsValid()) {
-            return false;
-        }
-        OutRetired.push_back(RetiredPipeline{.Graphics = InOutPipelines.*Recipe->GraphicsSlot});
-        InOutPipelines.*Recipe->GraphicsSlot = Fresh;
-        return true;
-    }
-    if (Recipe->ComputeSlot != nullptr) {
-        const rhi::ComputePipelineHandle Fresh =
-            Device.CreateComputePipeline(Recipe->MakeComputeDescription(ShaderSet));
-        if (!Fresh.IsValid()) {
-            return false;
-        }
-        OutRetired.push_back(RetiredPipeline{.Compute = InOutPipelines.*Recipe->ComputeSlot});
-        InOutPipelines.*Recipe->ComputeSlot = Fresh;
-        return true;
-    }
-    return false;
 }
 
 }  // namespace plana::render

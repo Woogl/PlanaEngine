@@ -238,21 +238,16 @@ struct GameSystemDescription {
 // What IGameModule::OnRegisterSystems gets instead of the SystemScheduler: it can only add systems, only in
 // fixed-tick stages and only under the module's own name prefix. Engine systems cannot be removed, disabled or
 // replaced from game code. The runtime publishes GameModuleContext and GameStepInfo as World resources for each
-// fixed tick of a world scene; a body is skipped when either is missing (demo scenes) or the tick is paused.
+// fixed tick; a body is skipped when either is missing or the tick is paused.
 class GameSystemRegistrar {
 public:
     GameSystemRegistrar(world::SystemScheduler& InSystems, std::string InNamePrefix);
 
     [[nodiscard]] bool Add(GameSystemDescription Description, std::string& OutError);
 
-    // "<project_name>." that every system name must start with.
-    [[nodiscard]] const std::string& GetNamePrefix() const noexcept {
-        return NamePrefix;
-    }
-
 private:
     world::SystemScheduler* Systems = nullptr;
-    std::string NamePrefix;
+    std::string NamePrefix;  // "<project_name>." that every system name must start with.
 };
 
 // Engine systems game systems order against (After/Before), per stage, in their default order:

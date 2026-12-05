@@ -19,12 +19,8 @@ struct CliOptions {
     runtime::GraphicsMode Graphics = runtime::GraphicsMode::Auto;
     bool EnableValidation = true;
     bool LaunchDevTools = false;
-    render::DemoSceneKind DemoScene = render::DemoSceneKind::RotatingCube;
-    bool SceneExplicit = false;
-    bool StartEmptyWorldScene = false;
     std::string SceneFilePath;
     std::string ContentRootDirectory;
-    std::string TuningConfigPath;
     std::string CaptureDirectory;
     bool EnableHotReload = true;
     std::optional<u32> HotReloadPollIntervalMs;
@@ -34,7 +30,6 @@ struct CliOptions {
     u64 WarmupFrames = 0;
     u64 Seed = runtime::DefaultRandomSeed;
     u32 WorkerThreads = 0;
-    f64 TickHz = 60.0;
     u32 Width = 1280;
     u32 Height = 720;
     bool WindowSizeExplicit = false;
@@ -46,7 +41,6 @@ struct CliOptions {
 
     bool EnableAgentIpc = false;
     u16 AgentPort = 0;
-    bool AgentServeBlocking = false;
     u16 ConnectPort = 0;
     std::string AgentToken;
     bool RunMcpStdio = false;

@@ -38,7 +38,7 @@ try {
     }
 
     Write-Host "[fetch_sponza] Cooking Sponza.gltf into $CookedOutDir..." -ForegroundColor Cyan
-    & $CookerExe --input $GltfFile --output $CookedOutDir --prefix "sponza"
+    & $CookerExe --input $GltfFile --output $CookedOutDir --prefix "engine://models/sponza"
     if ($LASTEXITCODE -ne 0) {
         throw "plana_cooker failed with exit code $LASTEXITCODE"
     }
@@ -106,7 +106,7 @@ try {
         "StaticMesh": {
           "cast_shadows": true,
           "material_override_path": "",
-          "mesh_asset_path": "sponza",
+          "mesh_asset_path": "engine://models/sponza",
           "shading_override": "FromMaterial",
           "tint_color": [1.0, 1.0, 1.0, 1.0],
           "uv_scale": [1.0, 1.0],
@@ -127,7 +127,7 @@ try {
 "@
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputScenePath) | Out-Null
     Set-Content -Path $OutputScenePath -Value $SceneJson -Encoding UTF8
-    Write-Host "[fetch_sponza] Ready! Run scripts/benchmark_m3.ps1 to benchmark 1080p PBR." -ForegroundColor Green
+    Write-Host "[fetch_sponza] Ready! Run scripts/benchmark.ps1 -Benchmark Pbr to benchmark 1080p PBR." -ForegroundColor Green
 } finally {
     Pop-Location
 }

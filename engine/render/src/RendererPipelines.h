@@ -18,12 +18,6 @@ namespace plana::render {
 
 // Compiled shader modules used by the renderer's pipelines.
 struct RendererShaders {
-    rhi::ShaderHandle TriangleVs{};
-    rhi::ShaderHandle TriangleFs{};
-    rhi::ShaderHandle CubeVs{};
-    rhi::ShaderHandle CubeFs{};
-    rhi::ShaderReflection CubeVsReflection{};
-    rhi::ShaderReflection CubeFsReflection{};
     rhi::ShaderHandle DebugLineVs{};
     rhi::ShaderHandle DebugLineFs{};
     rhi::ShaderHandle CullCs{};
@@ -83,8 +77,6 @@ struct RendererShaders {
 
 // Pipelines built from RendererShaders.
 struct RendererPipelines {
-    rhi::GraphicsPipelineHandle TrianglePipeline{};
-    rhi::GraphicsPipelineHandle CubePipeline{};
     rhi::GraphicsPipelineHandle DebugLineDepthPipeline{};
     rhi::GraphicsPipelineHandle DebugLineOverlayPipeline{};
     rhi::ComputePipelineHandle CullPipeline{};
@@ -140,8 +132,6 @@ struct ShaderRecipe {
     rhi::ShaderStage Stage = rhi::ShaderStage::Vertex;
     std::string_view DebugName;
     rhi::ShaderHandle RendererShaders::* Slot = nullptr;
-    // Optional: also keep the stage's reflection (push constant sizing, Inspect()).
-    rhi::ShaderReflection RendererShaders::* ReflectionSlot = nullptr;
 };
 
 // One pipeline: builds its desc from the compiled shaders and fills a RendererPipelines slot.
@@ -161,12 +151,6 @@ struct ShaderCompileEnvironment {
     std::vector<std::string> SearchPaths;
 };
 
-// A pipeline handle replaced by RebuildPipeline(); the caller destroys it once no frame uses it.
-struct RetiredPipeline {
-    rhi::GraphicsPipelineHandle Graphics{};
-    rhi::ComputePipelineHandle Compute{};
-};
-
 class PipelineRegistry {
 public:
     PipelineRegistry();
@@ -177,7 +161,6 @@ public:
     [[nodiscard]] std::span<const PipelineRecipe> GetPipelineRecipes() const noexcept {
         return Pipelines;
     }
-    [[nodiscard]] const PipelineRecipe* FindPipeline(std::string_view Name) const noexcept;
 
     // Compiles every shader recipe into OutShaders. Logs each failure (and appends it to OutDiagnostics when
     // given) and returns false if any stage failed.
@@ -202,16 +185,6 @@ public:
     // Queues every valid handle of the set for deferred deletion and resets the slots.
     void DestroyShaders(rhi::Device& Device, RendererShaders& InOutShaders) const;
     void DestroyPipelines(rhi::Device& Device, RendererPipelines& InOutPipelines) const;
-
-    // Runs one pipeline recipe again from the current shaders and swaps it into InOutPipelines. The previous
-    // handle is appended to OutRetired. Returns false (and changes nothing) for an unknown name or a failure.
-    [[nodiscard]] bool RebuildPipeline(
-        std::string_view Name,
-        rhi::Device& Device,
-        const RendererShaders& Shaders,
-        RendererPipelines& InOutPipelines,
-        std::vector<RetiredPipeline>& OutRetired
-    ) const;
 
 private:
     std::vector<ShaderRecipe> Shaders;

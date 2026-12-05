@@ -16,6 +16,7 @@
 #include "plana/core/Assert.h"
 #include "plana/core/Log.h"
 #include "plana/core/Profiler.h"
+#include "plana/core/ScopeExit.h"
 #include "plana/gameplay/GameModule.h"
 #include "plana/rhi/Device.h"
 #include "plana/world/SceneSerializer.h"
@@ -81,16 +82,8 @@ bool Runtime::IsInitialized() const noexcept {
     return Self->Initialized;
 }
 
-render::DemoSceneKind Runtime::GetSceneMode() const noexcept {
-    return Self->Config.DemoScene;
-}
-
 void Runtime::SetFreeCameraEnabled(bool Enabled) noexcept {
     Self->FreeCameraEnabled = Enabled;
-}
-
-bool Runtime::IsFreeCameraEnabled() const noexcept {
-    return Self->FreeCameraEnabled;
 }
 
 void Runtime::UpdateMouseLock(platform::InputFrame& Input) {
@@ -98,8 +91,7 @@ void Runtime::UpdateMouseLock(platform::InputFrame& Input) {
     if (Self->Config.Mode == RuntimeMode::Headless) {
         return;
     }
-    const bool RigWantsLock = Self->Config.DemoScene == render::DemoSceneKind::WorldScene &&
-        Self->CameraRig.WantsMouseLock() && !Self->SimulationInputSuppressed;
+    const bool RigWantsLock = Self->CameraRig.WantsMouseLock() && !Self->SimulationInputSuppressed;
     if (PlatformRef.IsMouseLocked()) {
         if (!RigWantsLock) {
             (void)PlatformRef.SetMouseLocked(false);
@@ -119,10 +111,6 @@ void Runtime::UpdateMouseLock(platform::InputFrame& Input) {
 
 void Runtime::SetSimulationInputSuppressed(bool Suppressed) noexcept {
     Self->SimulationInputSuppressed = Suppressed;
-}
-
-bool Runtime::IsSimulationInputSuppressed() const noexcept {
-    return Self->SimulationInputSuppressed;
 }
 
 void Runtime::SetSimulationPaused(bool Paused) noexcept {
@@ -335,10 +323,6 @@ const render::Renderer* Runtime::GetRenderer() const noexcept {
     return Self->RendererLayer.get();
 }
 
-core::LinearAllocator& Runtime::GetFrameAllocator() noexcept {
-    return *Self->FrameAllocator;
-}
-
 const RuntimeConfig& Runtime::GetConfig() const noexcept {
     return Self->Config;
 }
@@ -372,9 +356,6 @@ bool Runtime::Initialize(const RuntimeConfig& InConfig) {
     Self->WatchedTuningLogicalPath.clear();
     Self->WatchedManifestLogicalPath.clear();
     Self->LastLoadedSceneText.clear();
-
-    const usize ArenaBytes = std::max<usize>(Self->Config.FrameArenaBytes, 4096);
-    Self->FrameAllocator = std::make_unique<core::LinearAllocator>(ArenaBytes);
 
     platform::VfsConfig VfsConfig{};
     VfsConfig.CustomContentRoot = Self->Config.ContentRootDirectory;
@@ -521,7 +502,6 @@ bool Runtime::Initialize(const RuntimeConfig& InConfig) {
         RenderConfig.EnableValidation = Self->Config.EnableGpuValidation;
         RenderConfig.EnableSwapchain = (Self->Config.Mode == RuntimeMode::Window);
         RenderConfig.EnableVSync = Self->Config.EnableVSync;
-        RenderConfig.DemoScene = Self->Config.DemoScene;
         RenderConfig.TargetPlatform = &Self->PlatformLayer;
         RenderConfig.Assets = &Self->Assets;
         RenderConfig.ShaderSearchDirectory = Self->Config.ShaderSearchDirectory;
@@ -549,20 +529,8 @@ bool Runtime::Initialize(const RuntimeConfig& InConfig) {
 
     Self->Initialized = true;
 
-    // Load optional declarative tuning config (or default engine://config/engine_tuning.json if present).
-    if (!Self->Config.TuningConfigPath.empty()) {
-        std::string TuningError;
-        if (!LoadTuning(Self->Config.TuningConfigPath, TuningError)) {
-            PLANA_LOG_ERROR(
-                "Runtime",
-                "Failed to load tuning config '{}': {}",
-                Self->Config.TuningConfigPath,
-                TuningError
-            );
-            Shutdown();
-            return false;
-        }
-    } else if (Self->Vfs.Exists("engine://config/engine_tuning.json")) {
+    // Load engine://config/engine_tuning.json when present.
+    if (Self->Vfs.Exists("engine://config/engine_tuning.json")) {
         std::string IgnoredError;
         (void)LoadTuning("engine://config/engine_tuning.json", IgnoredError);
     }
@@ -635,7 +603,6 @@ void Runtime::RollBackInitialize(const InitializationRollback& Rollback) {
     if (Rollback.PlatformUp) {
         Self->PlatformLayer.Shutdown();
     }
-    Self->FrameAllocator.reset();
 }
 
 void Runtime::Shutdown() {
@@ -669,11 +636,6 @@ void Runtime::Shutdown() {
     Self->ShaderWatcher.Clear();
     Self->Vfs.Shutdown();
     Self->PlatformLayer.Shutdown();
-    if (Self->FrameAllocator) {
-        Self->Stats.PeakFrameArenaBytes =
-            std::max(Self->Stats.PeakFrameArenaBytes, Self->FrameAllocator->GetPeakBytes());
-        Self->FrameAllocator.reset();
-    }
     for (auto& CallbackList : Self->StageCallbacks) {
         CallbackList.clear();
     }
@@ -747,29 +709,17 @@ void Runtime::UnregisterFrameBoundaryHook(u64 HookId) {
     });
 }
 
-void Runtime::SetSceneMode(render::DemoSceneKind Kind) noexcept {
-    Self->Config.DemoScene = Kind;
-    if (Self->RendererLayer != nullptr) {
-        Self->RendererLayer->SetDemoScene(Kind);
-    }
-}
-
 bool Runtime::RenderAndCaptureOffscreen(render::ImageRgba8& OutImage, bool WaitForAssets) {
     if (!IsGraphicsActive()) {
         return false;
     }
 
-    if (Self->Config.DemoScene == render::DemoSceneKind::WorldScene) {
-        Self->Animation.Step(Self->ActiveWorld, Self->Assets, Self->Jobs, 0.0f, WaitForAssets);
-        render::RenderScene Scene = BuildWorldRenderScene({.WaitForAssets = WaitForAssets});
-        if (WaitForAssets) {
-            Scene.PostProcess.ForceInstantExposure = true;
-        }
-        Self->RendererLayer->SetRenderScene(std::move(Scene));
-    } else {
-        Self->RendererLayer
-            ->SyncDemoScene(Self->Stats.FramesExecuted, Self->Stats.SimTicksExecuted, Self->Config.FixedTimestepSec);
+    Self->Animation.Step(Self->ActiveWorld, Self->Assets, Self->Jobs, 0.0f, WaitForAssets);
+    render::RenderScene Scene = BuildWorldRenderScene({.WaitForAssets = WaitForAssets});
+    if (WaitForAssets) {
+        Scene.PostProcess.ForceInstantExposure = true;
     }
+    Self->RendererLayer->SetRenderScene(std::move(Scene));
     if (!Self->InRenderSync) {
         const FrameContext CaptureContext{
             .FrameIndex = Self->Stats.FramesExecuted,
@@ -795,12 +745,9 @@ bool Runtime::StepFrame() {
     }
 
     if (!Self->InBoundaryHook && !Self->BoundaryHooks.empty()) {
-        struct ScopedBoundaryFlag {
-            bool& Flag;
-            ~ScopedBoundaryFlag() {
-                Flag = false;
-            }
-        } Guard{.Flag = Self->InBoundaryHook};
+        const core::ScopeExit ClearBoundaryFlag([this] {
+            Self->InBoundaryHook = false;
+        });
         Self->InBoundaryHook = true;
         const std::vector<Impl::BoundaryHookEntry> HooksCopy = Self->BoundaryHooks;
         for (const Impl::BoundaryHookEntry& Entry : HooksCopy) {
@@ -814,7 +761,6 @@ bool Runtime::StepFrame() {
     }
 
     core::Timer StepWallTimer;
-    Self->FrameAllocator->Reset();
 
     const f64 MeasuredDeltaSec = Self->FrameTimer.LapSec();
     const bool UseDeterministicDelta = Self->Config.DeterministicClock && (Self->Config.Mode == RuntimeMode::Headless);
@@ -954,15 +900,11 @@ bool Runtime::StepFrame() {
         platform::InputFrame ActionInput = Context.Input;
         ActionInput.LookDelta = TickRigLookDelta;
         Self->CurrentTick.Resolved = Self->InputActions.Evaluate(ActionInput);
-        if (Self->Config.DemoScene == render::DemoSceneKind::WorldScene) {
-            gameplay::GameStepInfo GameStep{};
-            GameStep.SimTick = Context.SimTick;
-            GameStep.DeltaSec = EffectiveSimDeltaSec;  // 0 on a paused tick: game systems skip it.
-            GameStep.ResolvedInput = &Self->CurrentTick.Resolved;
-            Self->ActiveWorld.SetResource(GameStep);
-        } else {
-            (void)Self->ActiveWorld.RemoveResource<gameplay::GameStepInfo>();
-        }
+        gameplay::GameStepInfo GameStep{};
+        GameStep.SimTick = Context.SimTick;
+        GameStep.DeltaSec = EffectiveSimDeltaSec;  // 0 on a paused tick: game systems skip it.
+        GameStep.ResolvedInput = &Self->CurrentTick.Resolved;
+        Self->ActiveWorld.SetResource(GameStep);
         Self->CurrentTick.EffectiveSimDeltaSec = EffectiveSimDeltaSec;
         TickGameTimeSec += EffectiveSimDeltaSec;
         Self->CurrentTick.SimSpeed = SimSpeed;
@@ -1001,7 +943,7 @@ bool Runtime::StepFrame() {
         ++Self->Stats.SimTicksExecuted;
     }
 
-    if (StepResult.Ticks == 0 && Self->Config.DemoScene == render::DemoSceneKind::WorldScene) {
+    if (StepResult.Ticks == 0) {
         Self->Animation.Step(Self->ActiveWorld, Self->Assets, Self->Jobs, 0.0f, UseDeterministicDelta);
     }
 
@@ -1053,8 +995,6 @@ bool Runtime::StepFrame() {
         }
         Self->Stats.AverageFrameTimeMs = Self->Stats.TotalWallTimeMs / static_cast<f64>(Self->Stats.TimedFrames);
     }
-    Self->Stats.LastFrameArenaBytes = Self->FrameAllocator->GetUsedBytes();
-    Self->Stats.PeakFrameArenaBytes = std::max(Self->Stats.PeakFrameArenaBytes, Self->FrameAllocator->GetPeakBytes());
 
     for (usize Index = 0; Index < CurrentStageMs.size(); ++Index) {
         RecordStageDuration(static_cast<FrameStage>(Index), CurrentStageMs[Index], IsTimedFrame);
@@ -1188,13 +1128,6 @@ nlohmann::json Runtime::CapturePerformanceSnapshot(bool ResetPeaks, bool Include
          }},
         {"cpu_stages_ms", std::move(CpuStagesJson)},
         {"gpu", std::move(GpuJson)},
-        {"memory",
-         {
-             {"frame_arena_last_bytes", Self->Stats.LastFrameArenaBytes},
-             {"frame_arena_peak_bytes", Self->Stats.PeakFrameArenaBytes},
-             {"frame_arena_capacity_bytes",
-              Self->FrameAllocator != nullptr ? Self->FrameAllocator->GetCapacityBytes() : 0ULL},
-         }},
         {"assets",
          {
              {"pending_async_jobs", Self->Assets.GetPendingAsyncCount()},
@@ -1217,7 +1150,6 @@ nlohmann::json Runtime::CapturePerformanceSnapshot(bool ResetPeaks, bool Include
 
     if (ResetPeaks) {
         Self->Stats.MaxFrameTimeMs = Self->Stats.LastFrameTimeMs;
-        Self->Stats.PeakFrameArenaBytes = Self->Stats.LastFrameArenaBytes;
         for (StageTimingStats& Timing : Self->Stats.StageTimings) {
             Timing.MaxMs = Timing.LastMs;
         }
@@ -1250,7 +1182,6 @@ nlohmann::json Runtime::Inspect() const {
              {"max_frame_time_ms", Self->Stats.MaxFrameTimeMs},
              {"long_frames", Self->Stats.LongFrames},
              {"long_frame_threshold_ms", GetLongFrameThresholdMs()},
-             {"peak_frame_arena_bytes", Self->Stats.PeakFrameArenaBytes},
              {"hot_reload_events_applied", Self->Stats.HotReloadEventsApplied},
              {"shader_hot_reloads_applied", Self->Stats.ShaderHotReloadsApplied},
              {"shader_files_watched", Self->ShaderWatcher.GetWatchedCount()},
@@ -1326,7 +1257,7 @@ void Runtime::InvokeStage(FrameStage Stage, const FrameContext& Context) {
     const std::vector<Impl::StageCallbackEntry> Copy = Self->StageCallbacks[StageIndex];
     for (const Impl::StageCallbackEntry& Entry : Copy) {
         if (Entry.Callback) {
-            Entry.Callback(Context, Self->Jobs, *Self->FrameAllocator);
+            Entry.Callback(Context, Self->Jobs);
         }
     }
     if (Stage < FrameStage::RenderSync) {

@@ -95,6 +95,9 @@ struct ParticleEmitterDescription {
     f32 SpawnRatePerSec = 0.0f;
     u32 BurstCount = 0;
     f32 DurationSec = 0.0f;
+    // While the effect emits, a burst of BurstCount every this many seconds (0 = none): on an entity from the moment
+    // it starts emitting; a requested burst (Play, Burst) restarts the interval.
+    f32 BurstIntervalSec = 0.0f;
 
     // init
     ParticleRange LifetimeSec{.Min = 1.0f, .Max = 1.0f};
@@ -121,8 +124,8 @@ struct ParticleEmitterDescription {
     ParticleLighting Lighting = ParticleLighting::Unlit;
     // Light the particle emits: its color times this luminance (sunny day exposure needs ~100000 to glow).
     f32 EmissiveNits = 0.0f;
-    // Cooked texture key (`particles/textures/smoke_puff`); empty = a soft round dot. Its rgb multiplies the color
-    // and its alpha the opacity.
+    // Cooked texture key (`engine://particles/textures/smoke_puff`); empty = a soft round dot. Its rgb multiplies the
+    // color and its alpha the opacity.
     std::string TexturePath;
     // The texture is a grid of FlipbookColumns x FlipbookRows frames, left to right then top to bottom.
     u32 FlipbookColumns = 1;
